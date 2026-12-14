@@ -158,11 +158,16 @@ details.bk>summary .lnk{margin-inline-start:auto}
 .legend{display:flex;flex-wrap:wrap;gap:12px;color:var(--muted);font-size:12px;margin-top:6px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-inline-end:4px;vertical-align:-1px}
 /* ---- item x store table ---- */
-.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tblwrap{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+ /* the store row stays on top while scrolling down the products: the table scrolls inside a frame as tall as
+    the screen below the app header (a sticky row cannot stick to the page inside a sideways-scrolling box) */
+ max-height:calc(100vh - var(--hdr,150px) - 16px);max-height:calc(100dvh - var(--hdr,150px) - 16px)}
+.mx thead th{position:sticky;top:0;z-index:2;background:var(--card);border-top:0;box-shadow:0 1px 0 var(--line)}
+.mx thead th:first-child{z-index:3}
 table.mx{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
 .mx th,.mx td{padding:7px 8px;border-top:1px solid var(--line);text-align:center;white-space:nowrap}
 .mx th{font-weight:500;color:var(--muted);font-size:12px;vertical-align:bottom;white-space:normal;min-width:70px}
-.mx th:first-child,.mx td:first-child{text-align:start;white-space:normal;min-width:110px;max-width:160px;position:sticky;right:0;background:var(--card)}
+.mx th:first-child,.mx td:first-child{text-align:start;white-space:normal;min-width:110px;max-width:160px;position:sticky;right:0;background:var(--card);z-index:1}
 .mx td.cheap{background:var(--hl);font-weight:700}
 .mx td.na{color:var(--muted)}
 .mx tr.sum td{font-weight:700;border-top:2px solid var(--line)}
@@ -199,8 +204,9 @@ table.mx{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric
 <div id="toast" class="hidden"></div>
 <div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
 <script>
-const VERSION = "1.11.0";
+const VERSION = "1.11.1";
 const CHANGELOG = [
+ ["1.11.1", "15.12.2026", ["בטבלה, שורת שמות הסניפים נשארת למעלה כשגוללים למטה במוצרים"]],
  ["1.11.0", "14.12.2026", ["כמה סלים: בחירה מתחת לחיפוש, ＋ סל חדש, שינוי שם ומחיקה", "חשבונית אפשר לשמור כסל חדש בשם הסופר והתאריך, למזג לסל קיים, או גם וגם", "מיזוג בלי כפילויות: כל מוצר פעם אחת, ומוצר שכבר בסל מקבל את הכמות מהחשבונית האחרונה", "הסל הקיים נשמר בשם \"הסל שלי\""]],
  ["1.10.1", "14.12.2026", ["חשבונית ארוכה (4 עמודים ומעלה) נקראת גם באייפון: כל העמודים משתמשים באותה תמונה, שמשתחררת בסוף", "אם הטלפון לא מצליח לצייר עמוד ברזולוציה גבוהה, הוא נקרא שוב ברזולוציה נמוכה יותר", "כשחשבונית לא נקראת, מוצגת הסיבה"]],
  ["1.10.0", "26.11.2026", ["כפתור 📄 ליד החיפוש: הוספת מוצרים לסל מחשבונית PDF דיגיטלית של אושר עד, אחת או כמה ביחד", "לפני ההוספה מוצגת רשימת המוצרים שזוהו, ואפשר לבטל מוצרים שלא שייכים לסל הקבוע", "החשבונית נקראת בטלפון ולא נשלחת לשום מקום"]],
@@ -667,6 +673,9 @@ $("bsel").addEventListener("click", e => {
   openBasket(BK.list[0].id);
  }
 });
+// height of the sticky app header, for the table frame (.tblwrap)
+const setHdr = () => document.documentElement.style.setProperty("--hdr", document.querySelector("header").offsetHeight + "px");
+setHdr(); addEventListener("resize", setHdr); if (window.ResizeObserver) new ResizeObserver(setHdr).observe(document.querySelector("header"));
 // the app already open in this tab: opening the link only changes the fragment, the page does not reload
 addEventListener("hashchange", () => { if (location.hash.startsWith("#sal=")) importLink().then(() => tab("b")); });
 const known = sid => S.stores.some(s => s.sid === sid);
