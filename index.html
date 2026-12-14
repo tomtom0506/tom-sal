@@ -192,8 +192,9 @@ table.mx{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric
 <div id="toast" class="hidden"></div>
 <div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
 <script>
-const VERSION = "1.10.0";
+const VERSION = "1.10.1";
 const CHANGELOG = [
+ ["1.10.1", "14.12.2026", ["חשבונית ארוכה (4 עמודים ומעלה) נקראת גם באייפון: כל העמודים משתמשים באותה תמונה, שמשתחררת בסוף", "אם הטלפון לא מצליח לצייר עמוד ברזולוציה גבוהה, הוא נקרא שוב ברזולוציה נמוכה יותר", "כשחשבונית לא נקראת, מוצגת הסיבה"]],
  ["1.10.0", "26.11.2026", ["כפתור 📄 ליד החיפוש: הוספת מוצרים לסל מחשבונית PDF דיגיטלית של אושר עד, אחת או כמה ביחד", "לפני ההוספה מוצגת רשימת המוצרים שזוהו, ואפשר לבטל מוצרים שלא שייכים לסל הקבוע", "החשבונית נקראת בטלפון ולא נשלחת לשום מקום"]],
  ["1.9.0", "26.11.2026", ["אפשר לטעון סל שלם מקישור: האפליקציה שואלת לפני שהיא מחליפה את הסל הקיים", "הקישור נקרא רק בטלפון ולא נשלח לשום שרת"]],
  ["1.8.4", "23.11.2026", ["חלב, תפוחי אדמה ומלפפון נמצאים גם ברשתות שבהן לא נמצאו קודם, למשל ביוחננוף", "מוצר ששמו נקטע בקובץ הרשת (\"חלב תנובה 3% שומן 1\") מקבל את הגודל שלו לפי יחידת המידה שהרשת פרסמה, ולכן מקבל תחליף דומה", "מילים כמו \"שומן\" ו\"טרי\" לא מונעות יותר התאמה בין \"חלב תנובה 3% שומן\" ל\"טרה חלב 3%\"", "תפוח אדמה לבן, קטן או גורמה הוא תפוח אדמה רגיל", "ירק שנמכר בסניף אחד לק\"ג ובסניף אחר ליחידה או באריזה מוצע כתחליף, כשהמחירים קרובים", "מוצר שהוספת לסל לפי ברקוד ובינתיים אוחד עם מוצרים דומים עובר אוטומטית למוצר המאוחד"]],
@@ -484,22 +485,39 @@ async function ocrReceipt(file, onPage) {
   const head = (await (await doc.getPage(1)).getTextContent()).items.map(i => i.str).join(" ");
   if (!/pairzon/i.test(head)) throw new Error("format");
   const pages = [];
-  for (let n = 1; n <= Math.min(doc.numPages, 20); n++) {
-   onPage(n, doc.numPages);
-   const page = await doc.getPage(n), v0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: 1563 / v0.width });
-   const cv = document.createElement("canvas"); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-   const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
-   await page.render({ canvasContext: cx, viewport: vp }).promise;
-   const pg = {};
-   for (const [k, [a, b]] of Object.entries(RCOLS)) {
-    const { data } = await worker.recognize(cv, { rectangle: { left: Math.round(a * cv.width), top: 0, width: Math.round((b - a) * cv.width), height: cv.height } }, { blocks: true });
-    pg[k] = [];
-    for (const bl of data.blocks || []) for (const pa of bl.paragraphs) for (const li of pa.lines) pg[k].push({ t: li.text.replace(/\s+/g, ""), y: (li.bbox.y0 + li.bbox.y1) / 2 });
+  // one canvas for all pages, emptied at the end: iPhone Safari caps the total memory of canvases, and a new
+  // ~22 MB canvas per page (not freed until garbage collection) made a 4-page receipt fail there
+  const cv = document.createElement("canvas");
+  try {
+   for (let n = 1; n <= Math.min(doc.numPages, 20); n++) {
+    onPage(n, doc.numPages);
+    const page = await doc.getPage(n);
+    let pg = null, err = null;
+    for (const W of [1563, 1042]) {  // lower resolution if the phone cannot draw the larger page
+     try { pg = await ocrPage(page, W, cv, worker); break; } catch (e) { err = e; }
+    }
+    page.cleanup();
+    if (!pg) throw err;
+    pages.push(pg);
    }
-   pages.push(pg);
-  }
+  } finally { cv.width = cv.height = 0; }
   return pages;
  } finally { doc.destroy(); }
+}
+async function ocrPage(page, W, cv, worker) {
+ const v0 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: W / v0.width });
+ cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+ const cx = cv.getContext("2d");
+ if (!cx) throw new Error("canvas");
+ cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height);
+ await page.render({ canvasContext: cx, viewport: vp }).promise;
+ const pg = {};
+ for (const [k, [a, b]] of Object.entries(RCOLS)) {
+  const { data } = await worker.recognize(cv, { rectangle: { left: Math.round(a * cv.width), top: 0, width: Math.round((b - a) * cv.width), height: cv.height } }, { blocks: true });
+  pg[k] = [];
+  for (const bl of data.blocks || []) for (const pa of bl.paragraphs) for (const li of pa.lines) pg[k].push({ t: li.text.replace(/\s+/g, ""), y: (li.bbox.y0 + li.bbox.y1) * 1563 / W / 2 });
+ }
+ return pg;
 }
 // a code read from the receipt -> a catalog entry (a merged product when the barcode belongs to one).
 // Osher Ad prints short internal codes that are the chain's barcode without its "729" + zeros prefix.
@@ -534,9 +552,12 @@ async function readReceipts(files) {
      $("rcbar").style.width = Math.round(100 * (i + n / of) / files.length) + "%";
     });
     const r = C.receiptItems(pages, resolveCode);
-    if (r.items.length) list.push(r.items); else bad.push(files[i].name);
+    if (r.items.length) list.push(r.items); else bad.push(files[i].name + " (לא נמצאו ברקודים)");
     unknown += r.unknown;
-   } catch (e) { bad.push(files[i].name + (e.message === "format" ? " (פורמט לא נתמך)" : "")); }
+   } catch (e) {
+    // show the reason: "not read" alone gave nothing to go on when a receipt failed on a phone
+    bad.push(files[i].name + (e && e.message === "format" ? " (פורמט לא נתמך)" : e && e.message === "canvas" ? " (אין מספיק זיכרון בטלפון)" : ` (שגיאה: ${String(e && (e.message || e)).slice(0, 80)})`));
+   }
   }
   if (!list.length) { openModal(`<h3>📄 קריאת חשבונית</h3><p>לא זוהו מוצרים.</p><p class="sub">כרגע נתמכות חשבוניות PDF דיגיטליות של אושר עד (Pairzon). ${bad.length ? "לא נקראו: " + esc(bad.join(", ")) : ""}</p>`); return; }
   rcpt = { basket: C.avgReceipts(list, kg), unknown, n: list.length, bad };
