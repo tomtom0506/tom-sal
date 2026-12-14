@@ -169,10 +169,29 @@ test("receipt OCR: barcode/qty columns -> items", () => {
  assert.strictEqual(r.unknown, 1);  // "1234567" (the header's "1410" has too few digits to be a code)
 });
 
-test("several receipts -> average per receipt the product appears in", () => {
+test("receipt header: branch number and purchase date", () => {
+ // digits-only OCR of the header lines (real shape: phone, company id, receipt no., time:date)
+ assert.deepStrictEqual(C.receiptHeader("(32)121:4110\n.3017\n513461053.9.\n11\n0768899925:1990\n188704:2112\n\n20:20:14/12/2026:17\n"), { store: "32", date: "2026-12-14" });
+ assert.deepStrictEqual(C.receiptHeader("(032)\n18:45:27/10/2026"), { store: "32", date: "2026-10-27" });
+ assert.deepStrictEqual(C.receiptHeader("garbage 45/13/2026"), { store: null, date: null });  // not a date
+ assert.deepStrictEqual(C.receiptHeader(undefined), { store: null, date: null });
+});
+
+test("one receipt -> basket: repeated rows summed, kg kept, units whole", () => {
  const isKg = c => c.startsWith("g:");
- const out = C.avgReceipts([[["a", 4], ["g:x", 1.17], ["c", 2], ["c", 1]], [["a", 2], ["g:x", 1.19], ["b", 1]]], isKg);
- assert.deepStrictEqual(out, { a: 3, "g:x": 1.2, c: 3, b: 1 });
- assert.deepStrictEqual(C.avgReceipts([[["a", 1]], [["a", 2]]], isKg), { a: 2 });  // 1.5 -> 2 (whole units)
- assert.deepStrictEqual(C.avgReceipts([[["g:y", 0.03]]], isKg), { "g:y": 0.1 });
+ assert.deepStrictEqual(C.receiptBasket([["a", 2], ["a", 1], ["g:x", 0.744], ["b", 0.5]], isKg), { a: 3, "g:x": 0.74, b: 1 });
+});
+
+test("merge without duplicates: the latest receipt's quantity wins, also for units", () => {
+ const base = { lemon: 2.49, yog: 4, rice: 1 };
+ const oct = { date: "2026-10-27", basket: { lemon: 1.2, yog: 3, tea: 1 } };
+ const dec = { date: "2026-12-14", basket: { lemon: 1.42, yog: 2 } };
+ // order of the files does not matter: by date, December wins
+ assert.deepStrictEqual(C.mergeBaskets(base, [dec, oct]), { lemon: 1.42, yog: 2, rice: 1, tea: 1 });
+ assert.deepStrictEqual(C.mergeBaskets(base, [oct, dec]), { lemon: 1.42, yog: 2, rice: 1, tea: 1 });
+ // replace = merge into an empty basket; the base itself is not modified
+ assert.deepStrictEqual(C.mergeBaskets({}, [oct]), { lemon: 1.2, yog: 3, tea: 1 });
+ assert.deepStrictEqual(base, { lemon: 2.49, yog: 4, rice: 1 });
+ // a receipt whose date could not be read counts as the oldest
+ assert.deepStrictEqual(C.mergeBaskets({}, [dec, { date: null, basket: { yog: 9 } }]), { lemon: 1.42, yog: 2 });
 });

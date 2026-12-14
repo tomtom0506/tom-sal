@@ -117,6 +117,12 @@ details.bk>summary .lnk{margin-inline-start:auto}
 .rcptb{inset-inline-end:54px}
 .rc-list label{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}
 .rc-list label .q{margin-inline-start:auto;color:var(--muted);white-space:nowrap}
+.bsel{display:flex;gap:6px;align-items:center;margin:10px 0 2px}
+.bsel select{flex:1;min-width:0;font:inherit;font-size:15px;padding:7px 8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+.bsel .chip{padding:6px 10px}
+.rc-save{margin-top:12px;border-top:1px solid var(--line);padding-top:8px}
+.rc-save label{display:flex;gap:8px;align-items:center;padding:6px 0;font-size:15px;flex-wrap:wrap}
+.rc-save select{font:inherit;font-size:14px;padding:4px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);max-width:100%}
 .rc-act{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
 .rc-act button{flex:1;min-width:130px;border:0;border-radius:12px;padding:11px;font:inherit;font-size:15px;background:var(--navy);color:#fff}
 .rc-act button.alt{background:var(--bg);color:var(--text);border:1px solid var(--line)}
@@ -180,6 +186,7 @@ table.mx{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric
 <main>
  <section id="vb">
   <div class="sbox"><input type="search" id="q" placeholder="חיפוש מוצר או ברקוד" autocomplete="off"><button class="clrb hidden" id="clrb" aria-label="ניקוי החיפוש">✕</button><button class="scanb rcptb" id="rcptb" aria-label="הוספה מחשבונית" title="הוספה מחשבונית PDF">📄</button><button class="scanb" id="scanb" aria-label="סריקת ברקוד">📷</button><input type="file" id="rcptf" accept="application/pdf,.pdf" multiple hidden></div>
+  <div class="bsel" id="bsel"></div>
   <div id="res"></div>
   <div id="bask"></div>
   <div class="sub" id="clubnote" style="margin-top:12px"></div>
@@ -192,8 +199,9 @@ table.mx{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric
 <div id="toast" class="hidden"></div>
 <div id="modal" class="hidden"><div class="sheet" id="sheet"></div></div>
 <script>
-const VERSION = "1.10.1";
+const VERSION = "1.11.0";
 const CHANGELOG = [
+ ["1.11.0", "14.12.2026", ["כמה סלים: בחירה מתחת לחיפוש, ＋ סל חדש, שינוי שם ומחיקה", "חשבונית אפשר לשמור כסל חדש בשם הסופר והתאריך, למזג לסל קיים, או גם וגם", "מיזוג בלי כפילויות: כל מוצר פעם אחת, ומוצר שכבר בסל מקבל את הכמות מהחשבונית האחרונה", "הסל הקיים נשמר בשם \"הסל שלי\""]],
  ["1.10.1", "14.12.2026", ["חשבונית ארוכה (4 עמודים ומעלה) נקראת גם באייפון: כל העמודים משתמשים באותה תמונה, שמשתחררת בסוף", "אם הטלפון לא מצליח לצייר עמוד ברזולוציה גבוהה, הוא נקרא שוב ברזולוציה נמוכה יותר", "כשחשבונית לא נקראת, מוצגת הסיבה"]],
  ["1.10.0", "26.11.2026", ["כפתור 📄 ליד החיפוש: הוספת מוצרים לסל מחשבונית PDF דיגיטלית של אושר עד, אחת או כמה ביחד", "לפני ההוספה מוצגת רשימת המוצרים שזוהו, ואפשר לבטל מוצרים שלא שייכים לסל הקבוע", "החשבונית נקראת בטלפון ולא נשלחת לשום מקום"]],
  ["1.9.0", "26.11.2026", ["אפשר לטעון סל שלם מקישור: האפליקציה שואלת לפני שהיא מחליפה את הסל הקיים", "הקישור נקרא רק בטלפון ולא נשלח לשום שרת"]],
@@ -387,20 +395,29 @@ const C = (() => {
   }
   return { items, unknown };
  }
- // several receipts -> one typical basket: per product, the average over the receipts it appears in.
- // weighed products keep kg (0.1 kg steps), others whole units (at least 1)
- function avgReceipts(list, isKg) {
-  const sum = {}, n = {};
-  for (const items of list) {
-   const one = {};
-   for (const [c, q] of items) one[c] = (one[c] || 0) + q;
-   for (const c in one) { sum[c] = (sum[c] || 0) + one[c]; n[c] = (n[c] || 0) + 1; }
-  }
-  const out = {};
-  for (const c in sum) { const a = sum[c] / n[c]; out[c] = isKg(c) ? Math.max(0.1, Math.round(a * 10) / 10) : Math.max(1, Math.round(a)); }
+ // the receipt header, read as digits: the branch number "(32)" and the purchase date "14/12/2026"
+ function receiptHeader(text) {
+  const t = String(text || ""), st = t.match(/\((\d{1,4})\)/), d = t.match(/(\d{2})\/(\d{2})\/(20\d{2})/);
+  const ok = d && +d[1] >= 1 && +d[1] <= 31 && +d[2] >= 1 && +d[2] <= 12;
+  return { store: st ? String(+st[1]) : null, date: ok ? `${d[3]}-${d[2]}-${d[1]}` : null };
+ }
+ // one receipt's rows -> {code: qty}: a product listed twice in the same receipt is summed;
+ // weighed products keep their weight (2 decimals), others whole units (at least 1)
+ function receiptBasket(items, isKg) {
+  const o = {};
+  for (const [c, q] of items) o[c] = (o[c] || 0) + q;
+  for (const c in o) o[c] = isKg(c) ? Math.max(0.01, Math.round(o[c] * 100) / 100) : Math.max(1, Math.round(o[c]));
+  return o;
+ }
+ // merge without duplicates: every product once; one that is in both takes the quantity of the newer one.
+ // receipts = [{date, basket}] are applied oldest first (no date = first), so the latest receipt wins
+ function mergeBaskets(base, receipts) {
+  const out = { ...base };
+  const order = receipts.map((r, i) => [r, i]).sort((a, b) => (a[0].date || "").localeCompare(b[0].date || "") || a[1] - b[1]);
+  for (const [r] of order) Object.assign(out, r.basket);
   return out;
  }
- return { rate, isClub, promoOk, promoLine, bestIn, bestPair, kgStep, fmtQty, pickSub, unitPrice, avgPrice, estimate, encodeBasket, decodeBasket, receiptItems, avgReceipts };
+ return { rate, isClub, promoOk, promoLine, bestIn, bestPair, kgStep, fmtQty, pickSub, unitPrice, avgPrice, estimate, encodeBasket, decodeBasket, receiptItems, receiptHeader, receiptBasket, mergeBaskets };
 })();
 // ==calc-end==
 
@@ -412,13 +429,22 @@ const approx = t => `<span dir="ltr">~${t}</span>`;
 const ils0 = n => "₪" + (n >= 100 ? Math.round(n).toLocaleString("he-IL") : n.toFixed(2));
 const dmy = d => d ? d.slice(5, 10).split("-").reverse().join(".") : "";
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
-const store = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+// "basket" / "exact" are the open basket: saved inside "baskets" (several named baskets)
+const store = (k, v) => {
+ if ((k === "basket" || k === "exact") && BK) { curB()[k === "basket" ? "items" : "exact"] = v; k = "baskets"; v = BK; }
+ try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+};
+var BK = load("baskets", null);  // { cur, list: [{ id, name, items: {code: qty}, exact: [codes] }] }
+if (!BK || !Array.isArray(BK.list) || !BK.list.length)  // first run of this version: the single basket becomes "הסל שלי"
+ BK = { cur: "b1", list: [{ id: "b1", name: "הסל שלי", items: load("basket", {}), exact: load("exact", []) }] };
+if (!BK.list.some(b => b.id === BK.cur)) BK.cur = BK.list[0].id;
+function curB() { return BK.list.find(b => b.id === BK.cur); }
 const TODAY = new Date().toLocaleDateString("sv-SE");
 
 // quantities must be positive numbers: a NaN saved by an older version made an item impossible to remove
 function cleanBasket(b) { const o = {}; for (const [c, q] of Object.entries(b || {})) if (Number.isFinite(+q) && +q > 0) o[c] = +q; return o; }
-const S = { stores: [], updated: "", sel: new Set(load("sel", [])), basket: cleanBasket(load("basket", {})), chainClubs: new Set(load("chainClubs", [])), memb: load("memb", []),
- cat: null, subs: null, exact: new Set(load("exact", [])), files: {}, bad: new Set(), view: load("view", "chart"), sq: "", bkOpen: load("bkOpen", true) };
+const S = { stores: [], updated: "", sel: new Set(load("sel", [])), basket: cleanBasket(curB().items), chainClubs: new Set(load("chainClubs", [])), memb: load("memb", []),
+ cat: null, subs: null, exact: new Set(curB().exact || []), files: {}, bad: new Set(), view: load("view", "chart"), sq: "", bkOpen: load("bkOpen", true) };
 
 store("basket", S.basket);  // persist the cleaned basket right away
 async function getJSON(u) { const r = await fetch(u, { cache: "no-cache" }); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
@@ -458,7 +484,7 @@ async function importLink() {
  const b = C.decodeBasket(m[1], c => !!S.cat[c] || (c.startsWith("g:") && !!al[c.slice(2)]) || !!groupOf(c));
  if (!b) { alert("הקישור לא מכיל סל תקין."); return; }
  const n = Object.keys(b).length, had = Object.keys(S.basket).length;
- if (!confirm(had ? `להחליף את הסל הנוכחי (${had} מוצרים) בסל מהקישור (${n} מוצרים)?` : `להוסיף לסל ${n} מוצרים מהקישור?`)) return;
+ if (!confirm(had ? `להחליף את הסל "${curB().name}" (${had} מוצרים) בסל מהקישור (${n} מוצרים)?` : `להוסיף לסל "${curB().name}" ${n} מוצרים מהקישור?`)) return;
  S.basket = b; S.exact = new Set(); store("exact", []); store("basket", S.basket); migrate();
 }
 // ---- add from receipt: PDF -> image (pdf.js) -> OCR of the barcode and quantity columns (tesseract.js) ----
@@ -478,6 +504,7 @@ function loadOcr() {
 }
 // column positions as a share of the page width (the receipt is a fixed-width monospace layout)
 const RCOLS = { code: [0.619, 0.869], qty: [0.259, 0.384] };
+const RHEAD = { left: 0.15, top: 0.14, width: 0.7, height: 0.12 };  // branch and date lines of page 1
 async function ocrReceipt(file, onPage) {
  const { pdfjs, worker } = await loadOcr();
  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
@@ -517,6 +544,12 @@ async function ocrPage(page, W, cv, worker) {
   pg[k] = [];
   for (const bl of data.blocks || []) for (const pa of bl.paragraphs) for (const li of pa.lines) pg[k].push({ t: li.text.replace(/\s+/g, ""), y: (li.bbox.y0 + li.bbox.y1) * 1563 / W / 2 });
  }
+ if (page.pageNumber === 1) {
+  await worker.setParameters({ tessedit_char_whitelist: "0123456789.():/" });
+  const r = RHEAD, { data } = await worker.recognize(cv, { rectangle: { left: Math.round(r.left * cv.width), top: Math.round(r.top * cv.height), width: Math.round(r.width * cv.width), height: Math.round(r.height * cv.height) } });
+  await worker.setParameters({ tessedit_char_whitelist: "0123456789." });
+  pg.head = data.text;
+ }
  return pg;
 }
 // a code read from the receipt -> a catalog entry (a merged product when the barcode belongs to one).
@@ -543,7 +576,7 @@ async function readReceipts(files) {
  openModal("<h3>📄 קריאת חשבונית</h3><p class='sub'>הקריאה נעשית בטלפון. החשבונית לא נשלחת לשום מקום.</p>" + bar());
  try {
   await catalog();
-  const list = []; let unknown = 0, bad = [];
+  const list = []; let unknown = 0, bad = [];  // list: [{ name, date, basket }]
   for (let i = 0; i < files.length; i++) {
    try {
     const pages = await ocrReceipt(files[i], (n, of) => {
@@ -552,7 +585,8 @@ async function readReceipts(files) {
      $("rcbar").style.width = Math.round(100 * (i + n / of) / files.length) + "%";
     });
     const r = C.receiptItems(pages, resolveCode);
-    if (r.items.length) list.push(r.items); else bad.push(files[i].name + " (לא נמצאו ברקודים)");
+    if (r.items.length) { const h = C.receiptHeader(pages[0]?.head); list.push({ name: receiptName(h), date: h.date, basket: C.receiptBasket(r.items, kg) }); }
+    else bad.push(files[i].name + " (לא נמצאו ברקודים)");
     unknown += r.unknown;
    } catch (e) {
     // show the reason: "not read" alone gave nothing to go on when a receipt failed on a phone
@@ -560,29 +594,79 @@ async function readReceipts(files) {
    }
   }
   if (!list.length) { openModal(`<h3>📄 קריאת חשבונית</h3><p>לא זוהו מוצרים.</p><p class="sub">כרגע נתמכות חשבוניות PDF דיגיטליות של אושר עד (Pairzon). ${bad.length ? "לא נקראו: " + esc(bad.join(", ")) : ""}</p>`); return; }
-  rcpt = { basket: C.avgReceipts(list, kg), unknown, n: list.length, bad };
+  rcpt = { list, basket: C.mergeBaskets({}, list), unknown, n: list.length, bad };
   showReceipt();
  } catch (e) {
   openModal(`<h3>📄 קריאת חשבונית</h3><p>לא הצלחתי לטעון את כלי הזיהוי. בדוק את החיבור ונסה שוב.</p>`);
  }
 }
+// a new basket from a receipt is named after the store and the date: "אושר עד קרית אונו 14.12.2026"
+function receiptName(h) {
+ const st = h.store && S.stores.find(x => x.chain === "osher-ad" && String(+x.sid.split("-").pop()) === h.store);
+ const d = h.date ? h.date.split("-").reverse().join(".") : "";
+ return ((st ? `${st.he} ${st.name}` : "אושר עד" + (h.store ? ` סניף ${h.store}` : "")) + (d ? " " + d : "")).trim();
+}
 function showReceipt() {
- const b = rcpt.basket, codes = Object.keys(b).sort((x, y) => nmRaw(x).localeCompare(nmRaw(y), "he")), had = Object.keys(S.basket).length;
+ const b = rcpt.basket, codes = Object.keys(b).sort((x, y) => nmRaw(x).localeCompare(nmRaw(y), "he"));
+ const opt = load("rcopt", {}), tgt = BK.list.some(x => x.id === opt.target) ? opt.target : BK.cur;
+ const names = rcpt.list.map(r => r.name);
  openModal(`<h3>📄 ${codes.length} מוצרים זוהו${rcpt.n > 1 ? ` ב-${rcpt.n} חשבוניות` : ""}</h3>
-  <p class="sub">בטל סימון של מוצר שלא שייך לסל הקבוע.${rcpt.n > 1 ? " הכמות היא ממוצע לקנייה." : ""}${rcpt.unknown ? ` ${rcpt.unknown} שורות לא זוהו בקטלוג.` : ""}${rcpt.bad.length ? " לא נקראו: " + esc(rcpt.bad.join(", ")) + "." : ""}</p>
+  <p class="sub">בטל סימון של מוצר שלא רוצים לשמור.${rcpt.n > 1 ? " מוצר שמופיע בכמה חשבוניות מקבל את הכמות מהחשבונית האחרונה." : ""}${rcpt.unknown ? ` ${rcpt.unknown} שורות לא זוהו בקטלוג.` : ""}${rcpt.bad.length ? " לא נקראו: " + esc(rcpt.bad.join(", ")) + "." : ""}</p>
   <div class="rc-list">${codes.map(c => `<label><input type="checkbox" data-rc="${esc(c)}" checked><span>${esc(nmRaw(c))}</span><span class="q">${C.fmtQty(b[c], kg(c))}</span></label>`).join("")}</div>
-  <div class="rc-act"><button id="rcadd">הוסף לסל</button>${had ? `<button class="alt" id="rcrep">החלף את הסל (${had} מוצרים)</button>` : ""}</div>`);
+  <div class="rc-save">
+   <label><input type="checkbox" id="rcnew" ${opt.new === false ? "" : "checked"}><span>שמור כסל חדש: <b>${esc(names.join(" · "))}</b></span></label>
+   <label><input type="checkbox" id="rcmrg" ${opt.merge === false ? "" : "checked"}><span>מזג לסל</span><select id="rctgt">${BK.list.map(x => `<option value="${esc(x.id)}" ${x.id === tgt ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+   <p class="sub">מיזוג: כל מוצר נשמר פעם אחת. מוצר שכבר בסל מקבל את הכמות מהחשבונית.</p>
+   <label class="sub"><input type="checkbox" id="rcrep"><span>להחליף את כל תוכן הסל במקום למזג</span></label>
+  </div>
+  <div class="rc-act"><button id="rcgo">שמור</button></div>`);
 }
 $("sheet").addEventListener("click", e => {
- const id = e.target.id; if (id !== "rcadd" && id !== "rcrep" || !rcpt) return;
- const keep = [...document.querySelectorAll("[data-rc]")].filter(x => x.checked).map(x => x.dataset.rc);
- if (!keep.length) return;
- if (id === "rcrep") { if (!confirm(`להחליף את הסל ב-${keep.length} מוצרים מהחשבונית?`)) return; S.basket = {}; S.exact = new Set(); store("exact", []); }
- for (const c of keep) S.basket[c] = +(((+S.basket[c] || 0) + rcpt.basket[c]).toFixed(2));
- store("basket", S.basket); rcpt = null; closeModal(); tab("b");
+ if (e.target.id !== "rcgo" || !rcpt) return;
+ const keep = new Set([...document.querySelectorAll("[data-rc]")].filter(x => x.checked).map(x => x.dataset.rc));
+ const mk = $("rcnew").checked, mg = $("rcmrg").checked, tgt = $("rctgt").value, rp = $("rcrep").checked;
+ if (!keep.size || (!mk && !mg)) { alert(!keep.size ? "לא סומן אף מוצר." : "בחר לשמור כסל חדש, למזג לסל, או את שניהם."); return; }
+ const pick = bk => Object.fromEntries(Object.entries(bk).filter(([c]) => keep.has(c)));
+ const list = rcpt.list.map(r => ({ date: r.date, name: r.name, basket: pick(r.basket) })).filter(r => Object.keys(r.basket).length);
+ const target = BK.list.find(x => x.id === tgt);
+ if (mg && rp && !confirm(`להחליף את כל התוכן של "${target.name}" במוצרים מהחשבונית?`)) return;
+ store("rcopt", { new: mk, merge: mg, target: tgt });
+ let open = BK.cur;
+ if (mk) for (const r of list) open = addBasket(r.name, r.basket);
+ if (mg) { target.items = C.mergeBaskets(rp ? {} : cleanBasket(target.items), list); if (rp) target.exact = []; open = target.id; }
+ rcpt = null; closeModal(); openBasket(open);
 });
 $("rcptb").onclick = () => $("rcptf").click();
 $("rcptf").onchange = e => { const f = [...e.target.files]; e.target.value = ""; if (f.length) readReceipts(f.slice(0, 10)); };
+// ---- several baskets ----
+function uniqName(n) { n = String(n || "").trim().slice(0, 40) || "סל"; let x = n, i = 2; while (BK.list.some(b => b.name === x)) x = `${n} (${i++})`; return x; }
+function addBasket(name, items = {}) {
+ const id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+ BK.list.push({ id, name: uniqName(name), items: cleanBasket(items), exact: [] }); store("baskets", BK); return id;
+}
+function openBasket(id) {
+ if (!BK.list.some(b => b.id === id)) return;
+ BK.cur = id; S.basket = cleanBasket(curB().items); S.exact = new Set(curB().exact || []); store("baskets", BK);
+ if (S.cat) migrate();
+ tab("b");
+}
+function renderBsel() {
+ $("bsel").innerHTML = `<span class="ic">🛒</span><select id="bkpick" aria-label="בחירת סל">${BK.list.map(b =>
+  `<option value="${esc(b.id)}" ${b.id === BK.cur ? "selected" : ""}>${esc(b.name)} · ${Object.keys(cleanBasket(b.id === BK.cur ? S.basket : b.items)).length}</option>`).join("")}</select>
+  <button class="chip" id="bknew" aria-label="סל חדש">＋ חדש</button><button class="chip" id="bkren" aria-label="שינוי שם">✎</button><button class="chip" id="bkdel" aria-label="מחיקת הסל">🗑</button>`;
+}
+$("bsel").addEventListener("change", e => { if (e.target.id === "bkpick") openBasket(e.target.value); });
+$("bsel").addEventListener("click", e => {
+ const id = e.target.id;
+ if (id === "bknew") { const n = prompt("שם הסל החדש:", ""); if (n !== null) openBasket(addBasket(n || "סל חדש")); }
+ if (id === "bkren") { const n = prompt("שם חדש לסל:", curB().name); if (n && n.trim() && n.trim() !== curB().name) { curB().name = uniqName(n); store("baskets", BK); renderBsel(); } }
+ if (id === "bkdel") {
+  if (!confirm(`למחוק את הסל "${curB().name}"?`)) return;
+  BK.list = BK.list.filter(b => b.id !== BK.cur);
+  if (!BK.list.length) BK.list.push({ id: "b1", name: "הסל שלי", items: {}, exact: [] });
+  openBasket(BK.list[0].id);
+ }
+});
 // the app already open in this tab: opening the link only changes the fragment, the page does not reload
 addEventListener("hashchange", () => { if (location.hash.startsWith("#sal=")) importLink().then(() => tab("b")); });
 const known = sid => S.stores.some(s => s.sid === sid);
@@ -680,7 +764,7 @@ async function search() {
    <button class="add" data-add="${esc(c)}" aria-label="הוסף לסל">+</button></div>`;
  }).join("") + "</div>" : '<div class="empty">לא נמצא מוצר</div>';
 }
-function addToBasket(c) { S.basket[c] = +S.basket[c] > 0 ? +(+S.basket[c] + C.kgStep(kg(c))).toFixed(2) : 1; store("basket", S.basket); }
+function addToBasket(c) { S.basket[c] = +S.basket[c] > 0 ? +(+S.basket[c] + C.kgStep(kg(c))).toFixed(2) : 1; store("basket", S.basket); renderBsel(); }
 $("res").addEventListener("click", e => {
  const v = e.target.closest("[data-view]"); if (v) { showProduct(v.dataset.view); return; }
  const c = e.target.dataset.add; if (!c) return;
@@ -691,6 +775,7 @@ $("res").addEventListener("click", e => {
 const nmRaw = c => S.cat?.[c]?.[0] || c.replace(/^g:/, "");
 const qtyTxt = (qn, u) => qn && u && !/^\s*\d/.test(u) ? `${qn} ${u}` : "";
 async function renderBasket() {
+ renderBsel();
  const codes = Object.keys(S.basket);
  // first time only: substitutes arrive after the basket is shown, then the comparison is redrawn once with them
  if (codes.length && !S.subs) subsData().then(() => { if (Object.keys(S.basket).length) renderBasket2(); });
@@ -950,7 +1035,8 @@ $("help").onclick = () => openModal(`<h3>מדריך</h3>
  <p>האפליקציה משווה כמה יעלה הסל שלך בכל סניף באזור, לפי קובצי המחירים שהרשתות חייבות לפרסם לפי חוק.</p>
  <h4>1. בחירת סניפים</h4><p>בלשונית "סניפים" מסמנים את הסניפים שאתה קונה בהם או מוכן להגיע אליהם. אפשר לסנן לפי שם, ולסמן את כל סניפי הרשת בלחיצה על "סמן הכול". הבחירה נשמרת בטלפון.</p>
  <h4>2. בניית סל</h4><p>בלשונית "סל" מחפשים מוצר בשם או במספר ברקוד, או סורקים ברקוד במצלמה 📷, ולוחצים + . בכל תוצאה מופיע המחיר הכי נמוך בסניפים שבחרת ובכמה סניפים המוצר נמכר. לחיצה על שם המוצר מציגה גרף של המחיר שלו בכל סניף. את הכמות משנים עם + ו־−. מוצרים במשקל עולים בחצי ק"ג.</p>
- <h4>הוספה מחשבונית 📄</h4><p>כפתור 📄 ליד החיפוש קורא חשבונית PDF דיגיטלית (כרגע של אושר עד) ומוסיף לסל את המוצרים שבה. אפשר לבחור כמה חשבוניות ביחד, ואז הכמות היא ממוצע לקנייה. לפני ההוספה מוצגת רשימה, ואפשר לבטל בה מוצרים חד-פעמיים. הקריאה נעשית בטלפון והחשבונית לא נשלחת לשום מקום. בשימוש הראשון יורד כלי הזיהוי (כ-8MB).</p>
+ <h4>כמה סלים</h4><p>מתחת לחיפוש בוחרים איזה סל מוצג ומושווה. ＋ חדש פותח סל, ✎ משנה שם ו-🗑 מוחק. כל הסלים נשמרים רק בטלפון.</p>
+ <h4>הוספה מחשבונית 📄</h4><p>כפתור 📄 ליד החיפוש קורא חשבונית PDF דיגיטלית (כרגע של אושר עד). אפשר לבחור כמה חשבוניות ביחד. לפני השמירה מוצגת רשימה, ואפשר לבטל בה מוצרים חד-פעמיים. שומרים כסל חדש (בשם הסופר והתאריך, סל לכל חשבונית), ממזגים לסל קיים, או גם וגם. במיזוג כל מוצר נשמר פעם אחת, ומוצר שכבר בסל מקבל את הכמות מהחשבונית האחרונה. הקריאה נעשית בטלפון והחשבונית לא נשלחת לשום מקום. בשימוש הראשון יורד כלי הזיהוי (כ-8MB).</p>
  <h4>3. קריאת ההשוואה</h4><ul>
   <li>למעלה: הסל המלא הכי זול, כמה חוסכים לעומת הסניף היקר, והמחיר הממוצע.</li>
   <li>💡 המלצה: הכול בסניף אחד, או חלוקה בין שני סניפים כשזה חוסך מספיק.</li>
